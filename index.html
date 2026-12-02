@@ -94,6 +94,28 @@
   let elapsed = 0;
   let untilSpawn = 0.45;
   let previousTime = null;
+  let audio;
+
+  function playSound(isStart) {
+    if (!window.AudioContext) return;
+    audio ??= new AudioContext();
+    const now = audio.currentTime;
+    const duration = isStart ? 0.18 : 0.32;
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+
+    tone.type = isStart ? 'sine' : 'triangle';
+    tone.frequency.setValueAtTime(isStart ? 440 : 180, now);
+    tone.frequency.exponentialRampToValueAtTime(isStart ? 880 : 45, now + duration);
+    volume.gain.setValueAtTime(0.001, now);
+    volume.gain.linearRampToValueAtTime(isStart ? 0.15 : 0.24, now + 0.015);
+    volume.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    tone.connect(volume);
+    volume.connect(audio.destination);
+    tone.start(now);
+    tone.stop(now + duration);
+    tone.onended = () => volume.disconnect();
+  }
 
   function shipPoints() {
     return [
@@ -150,6 +172,7 @@
 
   function endGame() {
     playing = false;
+    playSound(false);
     keys.clear();
     score.hidden = true;
     title.textContent = 'Partie terminée';
@@ -200,6 +223,8 @@
   }
 
   button.addEventListener('click', () => {
+    playSound(true);
+    if (audio?.state === 'suspended') audio.resume().catch(() => {});
     shipX = width / 2;
     rocks = [];
     keys.clear();
