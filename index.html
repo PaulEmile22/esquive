@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Esquive</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    background: #050505;
+    color: #fff;
+    font-family: system-ui, sans-serif;
+  }
+  main {
+    position: relative;
+    width: min(100vw, 150vh, 960px);
+    aspect-ratio: 3 / 2;
+    border: 1px solid #373737;
+    overflow: hidden;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  output {
+    position: absolute;
+    top: 12px;
+    left: 16px;
+    font: 600 1rem ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  section {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: clamp(6px, 2vw, 18px);
+    background: rgb(0 0 0 / 72%);
+    text-align: center;
+  }
+  [hidden] { display: none; }
+  h1, p { margin: 0; }
+  h1 { font-size: clamp(1.4rem, 6vw, 4rem); }
+  p { color: #ddd; font-size: clamp(.85rem, 2.5vw, 1rem); }
+  button {
+    padding: .5em 1.5em;
+    border: 0;
+    border-radius: 4px;
+    background: #fff;
+    color: #000;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button:hover { background: #ddd; }
+  button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="terrain" width="720" height="480" aria-label="Terrain de jeu d’Esquive" tabindex="-1"></canvas>
+  <output id="score" aria-live="off" hidden>Survie : 0 s</output>
+  <section id="menu" aria-labelledby="titre">
+    <h1 id="titre">Esquive</h1>
+    <p id="message">← et → pour déplacer le vaisseau</p>
+    <button id="jouer" type="button">Jouer</button>
+  </section>
+</main>
+<script>
+  const canvas = document.querySelector('#terrain');
+  const ctx = canvas.getContext('2d');
+  const { width, height } = canvas;
+  const score = document.querySelector('#score');
+  const menu = document.querySelector('#menu');
+  const title = document.querySelector('#titre');
+  const message = document.querySelector('#message');
+  const button = document.querySelector('#jouer');
+  const keys = new Set();
+  const shipY = height - 31;
+  const shipHalfWidth = 15;
+  const stars = Array.from({ length: 110 }, () => ({
+    x: Math.random() * width,
+    y: Math.random() * height,
+    size: Math.random() * 1.4 + 0.5,
+    opacity: Math.random() * 0.6 + 0.2
+  }));
+
+  let shipX = width / 2;
+  let rocks = [];
+  let playing = false;
+  let elapsed = 0;
+  let untilSpawn = 0.45;
+  let previousTime = null;
+
+  function shipPoints() {
+    return [
+      [shipX, shipY - 17],
+      [shipX + shipHalfWidth, shipY + 13],
+      [shipX - shipHalfWidth, shipY + 13]
+    ];
+  }
+
+  function draw() {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, width, height);
+    for (const star of stars) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${star.opacity})`;
+      ctx.fillRect(star.x, star.y, star.size, star.size);
+    }
+    for (const rock of rocks) {
+      ctx.fillStyle = '#777';
+      ctx.beginPath();
+      ctx.arc(rock.x, rock.y, rock.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#575757';
+      ctx.beginPath();
+      ctx.arc(rock.x - rock.radius * .3, rock.y - rock.radius * .25, rock.radius * .28, 0, Math.PI * 2);
+      ctx.moveTo(rock.x + rock.radius * .53, rock.y + rock.radius * .28);
+      ctx.arc(rock.x + rock.radius * .35, rock.y + rock.radius * .28, rock.radius * .18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    shipPoints().forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function hitsShip(rock, points) {
+    let inside = true;
+    for (let i = 0; i < points.length; i++) {
+      const [x, y] = points[i];
+      const [nextX, nextY] = points[(i + 1) % points.length];
+      const dx = nextX - x;
+      const dy = nextY - y;
+      const offsetX = rock.x - x;
+      const offsetY = rock.y - y;
+      inside = inside && dx * offsetY - dy * offsetX >= 0;
+      const along = Math.max(0, Math.min(1, (offsetX * dx + offsetY * dy) / (dx * dx + dy * dy)));
+      if (Math.hypot(offsetX - along * dx, offsetY - along * dy) <= rock.radius) return true;
+    }
+    return inside;
+  }
+
+  function endGame() {
+    playing = false;
+    keys.clear();
+    score.hidden = true;
+    title.textContent = 'Partie terminée';
+    message.textContent = `Score : ${Math.floor(elapsed)} s de survie`;
+    button.textContent = 'Rejouer';
+    menu.hidden = false;
+    button.focus();
+  }
+
+  function advance(dt) {
+    elapsed += dt;
+    const direction = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'));
+    shipX = Math.max(shipHalfWidth, Math.min(width - shipHalfWidth, shipX + direction * 380 * dt));
+    untilSpawn -= dt;
+    if (untilSpawn <= 0) {
+      const radius = 12 + Math.random() * 15;
+      rocks.push({
+        x: radius + Math.random() * (width - 2 * radius),
+        y: -radius,
+        radius,
+        baseSpeed: 135 + Math.random() * 55
+      });
+      untilSpawn += Math.max(0.25, 0.78 - elapsed * 0.009);
+    }
+    const points = shipPoints();
+    for (const rock of rocks) {
+      rock.y += (rock.baseSpeed + 8 * elapsed) * dt;
+      if (hitsShip(rock, points)) {
+        endGame();
+        return;
+      }
+    }
+    rocks = rocks.filter(rock => rock.y - rock.radius < height);
+  }
+
+  function frame(now) {
+    if (!playing) return;
+    let remaining = previousTime === null ? 0 : Math.min((now - previousTime) / 1000, 0.1);
+    previousTime = now;
+    while (remaining > 0 && playing) {
+      const step = Math.min(remaining, 1 / 120);
+      advance(step);
+      remaining -= step;
+    }
+    score.textContent = `Survie : ${Math.floor(elapsed)} s`;
+    draw();
+    if (playing) requestAnimationFrame(frame);
+  }
+
+  button.addEventListener('click', () => {
+    shipX = width / 2;
+    rocks = [];
+    keys.clear();
+    elapsed = 0;
+    untilSpawn = 0.45;
+    previousTime = null;
+    playing = true;
+    score.textContent = 'Survie : 0 s';
+    score.hidden = false;
+    menu.hidden = true;
+    canvas.focus();
+    draw();
+    requestAnimationFrame(frame);
+  });
+
+  window.addEventListener('keydown', event => {
+    if (playing && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      keys.add(event.key);
+    }
+  });
+  window.addEventListener('keyup', event => keys.delete(event.key));
+  window.addEventListener('blur', () => keys.clear());
+  document.addEventListener('visibilitychange', () => {
+    keys.clear();
+    previousTime = null;
+  });
+
+  draw();
+</script>
+</body>
+</html>
